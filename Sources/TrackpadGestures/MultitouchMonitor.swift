@@ -79,12 +79,20 @@ enum MultitouchError: LocalizedError {
     }
 }
 
+private struct LoadedDevices {
+    var list: CFArray
+    var devices: [UnsafeRawPointer]
+    var signature: String
+}
+
 final class MultitouchMonitor: @unchecked Sendable {
     private let queue = DispatchQueue(label: "local.native-trackpad.frames")
     private var handle: UnsafeMutableRawPointer?
     private var deviceList: CFArray?
     private var devices: [UnsafeRawPointer] = []
     private var startedDevices: [UnsafeRawPointer] = []
+    private var signature = ""
+    private var pendingSignature: String?
     private var createList: MTDeviceCreateListFunction?
     private var startDevice: MTDeviceStartFunction?
     private var stopDevice: MTDeviceStopFunction?
@@ -93,7 +101,9 @@ final class MultitouchMonitor: @unchecked Sendable {
     private var frameHandler: (@Sendable (TouchFrame) -> Void)?
     private let stateLock = NSLock()
     private var running = false
-    private var lastFrameAt = UInt64(0)
+    private var failures = 0
+    private var needsRestart = false
+    private var nextAttemptAt = UInt64(0)
     private var lastRestartAt = UInt64(0)
 
     init() throws {
@@ -111,13 +121,10 @@ final class MultitouchMonitor: @unchecked Sendable {
         stopDevice = try symbol("MTDeviceStop", as: MTDeviceStopFunction.self)
         register = try symbol("MTRegisterContactFrameCallbackWithRefcon", as: MTRegisterFunction.self)
         isBuiltIn = try? symbol("MTDeviceIsBuiltIn", as: MTDeviceIsBuiltInFunction.self)
-        guard let list = createList?()?.takeRetainedValue() else {
-            throw MultitouchError.noDevices
-        }
-        deviceList = list
-        let count = CFArrayGetCount(list)
-        devices = (0..<count).compactMap { CFArrayGetValueAtIndex(list, $0) }
-        guard !devices.isEmpty else { throw MultitouchError.noDevices }
+        let loaded = try loadDeviceList()
+        deviceList = loaded.list
+        devices = loaded.devices
+        signature = loaded.signature
     }
 
     deinit {
@@ -130,83 +137,145 @@ final class MultitouchMonitor: @unchecked Sendable {
 
     func start(handler: @escaping @Sendable (TouchFrame) -> Void) throws {
         stateLock.lock()
-        defer { stateLock.unlock() }
-        guard !running else { return }
-        try reloadDevices()
-        frameHandler = handler
+        let alreadyRunning = running
+        if !alreadyRunning { frameHandler = handler }
+        stateLock.unlock()
+        guard !alreadyRunning else { return }
+        let loaded = try loadDeviceList()
+        try activate(loaded)
+        lastRestartAt = DispatchTime.now().uptimeNanoseconds
+    }
+
+    func stop() {
+        stopDevices()
+        stateLock.lock()
+        frameHandler = nil
+        deviceList = nil
+        devices = []
+        signature = ""
+        pendingSignature = nil
+        stateLock.unlock()
+    }
+
+    func healthCheck(onRestart: @escaping @Sendable () -> Void) {
+        maintain(wake: false, onRestart: onRestart)
+    }
+
+    func recoverAfterWake(onRestart: @escaping @Sendable () -> Void) {
+        maintain(wake: true, onRestart: onRestart)
+    }
+
+    private func maintain(wake: Bool, onRestart: @escaping @Sendable () -> Void) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        if !wake && now < nextAttemptAt { return }
+        if wake && running && now &- lastRestartAt < 3_000_000_000 { return }
+
+        let loaded: LoadedDevices?
+        do {
+            loaded = try loadDeviceList()
+        } catch {
+            loaded = nil
+        }
+        if wake && loaded == nil && running {
+            needsRestart = true
+        }
+        let decision = ListenRecoveryPolicy.decide(running: running, wake: wake,
+                                                   needsRestart: needsRestart && !wake,
+                                                   probe: loaded?.signature, current: signature,
+                                                   pending: pendingSignature)
+        switch decision {
+        case .keep:
+            return
+        case .remember(let probe):
+            pendingSignature = probe
+            return
+        case .retryLater:
+            scheduleFailure(now, MultitouchError.noDevices)
+            return
+        case .reregister:
+            break
+        }
+        guard let loaded else {
+            scheduleFailure(now, MultitouchError.noDevices)
+            return
+        }
+        let reason = wake ? "系统唤醒" : (needsRestart ? "唤醒后补注册" : (running ? "设备列表变化" : "监听未运行"))
+        Log.info("重新注册触控设备：\(reason)")
+        stopDevices()
+        do {
+            try activate(loaded)
+            failures = 0
+            needsRestart = false
+            nextAttemptAt = 0
+            pendingSignature = nil
+            lastRestartAt = DispatchTime.now().uptimeNanoseconds
+            Log.info("触点监听已自动恢复")
+            onRestart()
+        } catch {
+            scheduleFailure(DispatchTime.now().uptimeNanoseconds, error)
+        }
+    }
+
+    private func scheduleFailure(_ now: UInt64, _ error: Error) {
+        failures += 1
+        let delay = min(300, 30 << min(failures - 1, 4))
+        nextAttemptAt = now &+ UInt64(delay) * 1_000_000_000
+        Log.error("触点监听自动恢复失败：\(error.localizedDescription)（\(delay) 秒后重试）")
+    }
+
+    private func activate(_ loaded: LoadedDevices) throws {
+        stateLock.lock()
+        deviceList = loaded.list
+        devices = loaded.devices
+        signature = loaded.signature
+        let handler = frameHandler
+        if handler != nil { running = true }
+        stateLock.unlock()
+        guard handler != nil else { throw MultitouchError.noDevices }
         for device in devices {
             register?(device, contactCallback, Unmanaged.passUnretained(self).toOpaque())
             let status = startDevice?(device, 0) ?? -1
             guard status == 0 else {
-                for started in startedDevices {
-                    register?(started, nil, Unmanaged.passUnretained(self).toOpaque())
-                    _ = stopDevice?(started)
-                }
-                startedDevices = []
-                frameHandler = nil
+                register?(device, nil, Unmanaged.passUnretained(self).toOpaque())
+                stopDevices()
                 throw MultitouchError.startFailed(status)
             }
             startedDevices.append(device)
         }
-        let now = DispatchTime.now().uptimeNanoseconds
-        lastFrameAt = now
-        lastRestartAt = now
-        running = true
     }
 
-    func stop() {
+    private func stopDevices() {
         stateLock.lock()
-        let wasRunning = running
-        running = false
         let active = startedDevices
         startedDevices = []
+        running = false
         stateLock.unlock()
-        guard wasRunning else { return }
         for device in active {
             register?(device, nil, Unmanaged.passUnretained(self).toOpaque())
             _ = stopDevice?(device)
         }
-        queue.sync {
-            frameHandler = nil
-            deviceList = nil
-            devices = []
-        }
     }
 
-    func healthCheck() {
-        let now = DispatchTime.now().uptimeNanoseconds
-        stateLock.lock()
-        let stale = now - lastFrameAt > 10_000_000_000 && now - lastRestartAt > 10_000_000_000
-        let handler = frameHandler
-        stateLock.unlock()
-        guard stale, let handler else { return }
-        Log.info("触点回调超过 10 秒无新帧，重新注册触控设备")
-        stop()
-        do {
-            try start(handler: handler)
-            Log.info("触点监听已自动恢复")
-        } catch {
-            Log.error("触点监听自动恢复失败：\(error.localizedDescription)")
-        }
-    }
-
-    private func reloadDevices() throws {
+    private func loadDeviceList() throws -> LoadedDevices {
         guard let list = createList?()?.takeRetainedValue() else {
             throw MultitouchError.noDevices
         }
-        deviceList = list
         let count = CFArrayGetCount(list)
-        devices = (0..<count).compactMap { CFArrayGetValueAtIndex(list, $0) }
-        guard !devices.isEmpty else { throw MultitouchError.noDevices }
+        let found = (0..<count).compactMap { CFArrayGetValueAtIndex(list, $0) }
+        guard !found.isEmpty else { throw MultitouchError.noDevices }
+        let flags = found.map { isBuiltIn?($0) == true ? "1" : "0" }.joined(separator: ",")
+        return LoadedDevices(list: list, devices: found, signature: "\(found.count):\(flags)")
     }
 
     fileprivate func receive(_ frame: TouchFrame) {
-        stateLock.lock()
-        lastFrameAt = DispatchTime.now().uptimeNanoseconds
-        stateLock.unlock()
         queue.async { [weak self] in
-            guard let self, self.running else { return }
-            self.frameHandler?(frame)
+            guard let self else { return }
+            self.stateLock.lock()
+            let running = self.running
+            let handler = self.frameHandler
+            self.stateLock.unlock()
+            guard running, let handler else { return }
+            handler(frame)
         }
     }
 

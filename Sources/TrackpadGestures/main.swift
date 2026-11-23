@@ -105,7 +105,7 @@ func printHelp() {
       TrackpadGestures action-check image-file <PNG路径>
 
     双指并拢复制；双指分开粘贴；三指并拢截图；三指分开粘贴。
-    三指轻点回车；四指轻点/长按退格；五指轻点空格。
+    三指轻点/长按回退；四指轻点/长按回车；五指轻点空格。
     控制-C 停止。首次 run 需要辅助功能权限；截图需要 macOS 录屏权限。
     """)
 }
@@ -168,7 +168,7 @@ func verifyStaleFrameStops() -> Bool {
     let first = performer.waitForActions(1, timeout: 0.8)
     Thread.sleep(forTimeInterval: 0.3)
     engine.stop()
-    return first == [.deleteBackward] && performer.actions == [.deleteBackward]
+    return first == [.returnKey] && performer.actions == [.returnKey]
 }
 
 func runSelfTest() -> Int32 {
@@ -200,16 +200,16 @@ func runSelfTest() -> Int32 {
                       TouchPoint(x: 0.5, y: 0.4), TouchPoint(x: 0.65, y: 0.4),
                       TouchPoint(x: 0.8, y: 0.4)]
     expect("五指轻点空格", [frame(0, fivePoints), frame(0.18, [])], [.space])
-    expect("三指轻点回车", [frame(0, triple(0.4)), frame(0.18, [])], [.returnKey])
+    expect("三指轻点回退", [frame(0, triple(0.4)), frame(0.18, [])], [.deleteBackward])
     expect("五指轻点空格映射", [frame(0, fivePoints), frame(0.45, [])], [.space])
     expect("三指并拢截图", [frame(0, triple(0.45)), frame(0.07, triple(0.45)), frame(0.16, triple(0.2)), frame(0.2, [])], [.screenshot])
     expect("三指分开粘贴", [frame(0, triple(0.2)), frame(0.07, triple(0.2)), frame(0.16, triple(0.45)), frame(0.2, [])], [.paste])
-    expect("四指轻点退格", [frame(0, [TouchPoint(x: 0.3, y: 0.4), TouchPoint(x: 0.45, y: 0.4),
+    expect("四指轻点回车", [frame(0, [TouchPoint(x: 0.3, y: 0.4), TouchPoint(x: 0.45, y: 0.4),
                                       TouchPoint(x: 0.6, y: 0.4), TouchPoint(x: 0.75, y: 0.4)]),
-                          frame(0.18, [])], [.deleteBackward])
+                          frame(0.18, [])], [.returnKey])
     expect("双指滚动不误触", [frame(0, pair(0.4, center: 0.4)), frame(0.07, pair(0.4, center: 0.4)),
                              frame(0.15, pair(0.4, center: 0.7)), frame(0.2, [])], [])
-    expect("四指长按连续退格", [frame(0, [TouchPoint(x: 0.3, y: 0.4), TouchPoint(x: 0.45, y: 0.4),
+    expect("四指长按连续回车", [frame(0, [TouchPoint(x: 0.3, y: 0.4), TouchPoint(x: 0.45, y: 0.4),
                                        TouchPoint(x: 0.6, y: 0.4), TouchPoint(x: 0.75, y: 0.4)]),
                                frame(0.22, [TouchPoint(x: 0.3, y: 0.4), TouchPoint(x: 0.45, y: 0.4),
                                             TouchPoint(x: 0.6, y: 0.4), TouchPoint(x: 0.75, y: 0.4)]),
@@ -219,6 +219,9 @@ func runSelfTest() -> Int32 {
                                            TouchPoint(x: 0.6, y: 0.4), TouchPoint(x: 0.75, y: 0.4)]),
                                frame(0.48, [TouchPoint(x: 0.3, y: 0.4), TouchPoint(x: 0.45, y: 0.4),
                                             TouchPoint(x: 0.6, y: 0.4), TouchPoint(x: 0.75, y: 0.4)]), frame(0.5, [])],
+     [.returnKey, .returnKey, .returnKey])
+    expect("三指长按连续回退", [frame(0, triple(0.4)), frame(0.22, triple(0.4)),
+                                 frame(0.4, triple(0.4)), frame(0.48, triple(0.4)), frame(0.5, [])],
      [.deleteBackward, .deleteBackward, .deleteBackward])
     expect("小幅缩放不误触", [frame(0, pair(0.4)), frame(0.07, pair(0.4)), frame(0.15, pair(0.37)), frame(0.2, [])], [])
     expect("设备状态隔离", [frame(0, pair(0.5)), frame(0.07, pair(0.5)),
@@ -232,11 +235,35 @@ func runSelfTest() -> Int32 {
     expect("跨接触防连发", [frame(0, pair(0.5)), frame(0.07, pair(0.5)), frame(0.15, pair(0.25)), frame(0.2, []),
                            frame(0.21, [TouchPoint(x: 0.3, y: 0.4), TouchPoint(x: 0.45, y: 0.4),
                                        TouchPoint(x: 0.6, y: 0.4), TouchPoint(x: 0.75, y: 0.4)]), frame(0.3, [])], [.copy])
+    let four = [TouchPoint(x: 0.3, y: 0.4), TouchPoint(x: 0.45, y: 0.4),
+                TouchPoint(x: 0.6, y: 0.4), TouchPoint(x: 0.75, y: 0.4)]
+    let three = [TouchPoint(x: 0.3, y: 0.4), TouchPoint(x: 0.45, y: 0.4), TouchPoint(x: 0.6, y: 0.4)]
+    let fourMoved = four.map { TouchPoint(x: $0.x + 0.05, y: $0.y) }
+    expect("换指数量清空长按", [frame(0, four), frame(0.22, four), frame(0.30, three),
+                             frame(0.55, three), frame(0.70, three), frame(0.80, [])], [.returnKey])
+    expect("移动清空长按", [frame(0, four), frame(0.22, four), frame(0.30, fourMoved),
+                         frame(0.50, fourMoved), frame(0.60, [])], [.returnKey])
+    expect("空帧后长按不残留", [frame(0, four), frame(0.22, four), frame(0.30, []),
+                             frame(1.0, four), frame(1.18, [])], [.returnKey, .returnKey])
+    func recovery(_ name: String, _ running: Bool, _ wake: Bool, _ needsRestart: Bool, _ probe: String?,
+                  _ current: String, _ pending: String?, _ expected: ListenRecovery) {
+        checks += 1
+        let actual = ListenRecoveryPolicy.decide(running: running, wake: wake, needsRestart: needsRestart,
+                                                probe: probe, current: current, pending: pending)
+        if actual != expected { failures.append("\(name)：期望 \(expected)，实际 \(actual)") }
+    }
+    recovery("空闲相同设备保持监听", true, false, false, "1:1", "1:1", nil, .keep)
+    recovery("探测失败不拆正在监听", true, false, false, nil, "1:1", nil, .keep)
+    recovery("设备变化先记一次", true, false, false, "2:1,0", "1:1", nil, .remember("2:1,0"))
+    recovery("设备变化连续两次才重注册", true, false, false, "2:1,0", "1:1", "2:1,0", .reregister)
+    recovery("唤醒且能看到设备就重注册", true, true, false, "1:1", "1:1", nil, .reregister)
+    recovery("唤醒时列表为空保留现监听", true, true, false, nil, "1:1", nil, .keep)
+    recovery("监听已停且没有设备则稍后重试", false, false, false, nil, "", nil, .retryLater)
 
     checks += 1
     let timerActions = verifyEngineHold()
-    if timerActions != [.deleteBackward, .deleteBackward, .deleteBackward] {
-        failures.append("新鲜帧连续退格：实际 \(timerActions)")
+    if timerActions != [.returnKey, .returnKey, .returnKey] {
+        failures.append("新鲜帧连续回车：实际 \(timerActions)")
     }
     checks += 1
     if !verifyStaleFrameStops() {
@@ -326,11 +353,18 @@ case "check", "observe", "run":
         let startup = observe ? "只观察模式已启动，不会注入动作；Control-C 停止" : "手势监听已启动；Control-C 停止"
         Log.info(startup)
         let healthTimer = DispatchSource.makeTimerSource(queue: .main)
-        healthTimer.schedule(deadline: .now() + 5, repeating: 5)
+        healthTimer.schedule(deadline: .now() + 60, repeating: 60)
         healthTimer.setEventHandler {
-            monitor.healthCheck()
+            monitor.healthCheck { engine.reset() }
         }
         healthTimer.resume()
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        let wakeObserver = workspaceCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
+            monitor.recoverAfterWake { engine.reset() }
+        }
+        let screenObserver = workspaceCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { _ in
+            monitor.recoverAfterWake { engine.reset() }
+        }
 
         signal(SIGINT, SIG_IGN)
         signal(SIGTERM, SIG_IGN)
@@ -340,6 +374,8 @@ case "check", "observe", "run":
             source.setEventHandler {
                 Log.info("正在停止")
                 healthTimer.cancel()
+                workspaceCenter.removeObserver(wakeObserver)
+                workspaceCenter.removeObserver(screenObserver)
                 monitor.stop()
                 engine.stop()
                 DispatchQueue.main.async {
@@ -349,7 +385,7 @@ case "check", "observe", "run":
             source.resume()
             signalSources.append(source)
         }
-        withExtendedLifetime((signalSources, healthTimer)) {
+        withExtendedLifetime((signalSources, healthTimer, wakeObserver, screenObserver)) {
             RunLoop.main.run()
         }
     } catch {
