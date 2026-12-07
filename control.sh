@@ -71,6 +71,12 @@ do_start() {
   mkdir -p "$LOG_DIR" "$HOME/Library/LaunchAgents"
   cp -R "$ROOT/TrackpadGestures.app" "$SUPPORT/"
   codesign --force --sign "NativeTrackpadLocal" "$SUPPORT/TrackpadGestures.app" >/dev/null
+  ditto "$ROOT/TrackpadGestures.app" "/Applications/触控板手势.app"
+  codesign --force --sign "NativeTrackpadLocal" "/Applications/触控板手势.app" >/dev/null
+  local lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+  if [[ -x "$lsregister" ]]; then
+    "$lsregister" -f "/Applications/触控板手势.app" >/dev/null 2>&1 || true
+  fi
   touch "$OUT_LOG" "$ERR_LOG"
   local log_offset
   log_offset="$(stat -f%z "$ERR_LOG")"

@@ -21,7 +21,7 @@
 
 ## 设置面板
 
-双击 `TrackpadGestures.app` 或 `设置面板.command` 打开原生设置面板。面板提供：
+应用以「触控板手势」为名安装到 `/Applications/触控板手势.app`，可从系统应用程序列表或启动台打开。也可以双击项目中的 `TrackpadGestures.app` 或 `设置面板.command`。面板提供：
 
 - 监听进程 PID、运行状态和登录自启状态。
 - 启动、重新启动、停止手势监听。
@@ -38,7 +38,7 @@
 - 监听退出后，LaunchAgent 按 5 秒间隔重新拉起。
 - 手指离开后没有新触点是正常空闲，不会重注册设备。只有系统唤醒，或设备列表连续两次确认发生变化时，才重新注册；探测失败不会拆掉正在工作的监听。
 - `control.sh stop` 或面板“停止”会停止监听并移除自启注册；下次启动会重新注册。
-- 运行副本安装在 `~/Library/Application Support/NativeTrackpad`，避免中文路径影响 LaunchAgent。
+- `/Applications/触控板手势.app` 是应用程序列表和启动台中的中文面板；运行监听副本安装在 `~/Library/Application Support/NativeTrackpad`，避免中文路径影响 LaunchAgent。
 - 日志位于 `~/Library/Application Support/NativeTrackpad/logs/`。
 
 自启是**用户登录自启**，不是登录窗口出现前的系统级启动。
