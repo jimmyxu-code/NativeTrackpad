@@ -19,6 +19,7 @@ struct TouchFrame: Sendable {
     var device: UInt
     var timestamp: Double
     var touches: [TouchSample]
+    var forcePressed = false
 }
 
 enum GestureAction: String, Sendable {
@@ -47,7 +48,7 @@ struct GestureConfiguration: Sendable {
     var maximumTapDuration = 0.32
     var maximumFiveTapDuration = 0.5
     var maximumTapMovement = 0.035
-    var deleteHoldActivationDelay = 0.22
+    var forceActivationDelay = 0.06
     var deleteRepeatDelay = 0.4
     var deleteRepeatRate = 0.08
     var rearmDelay = 0.35
@@ -141,11 +142,14 @@ struct GestureRecognizer: Sendable {
             session.holdCancelled = true
             clearHold(&session)
         }
+        if !frame.forcePressed {
+            clearHold(&session)
+        }
 
         var recognitions: [Recognition] = []
-        if active.count == 3 || active.count == 4 {
+        if frame.forcePressed, active.count == 3 || active.count == 4 {
             recognitions.append(contentsOf: recognizeHold(frame: frame, count: active.count, session: &session))
-        } else {
+        } else if active.count != 3 && active.count != 4 {
             clearHold(&session)
         }
 
@@ -176,10 +180,10 @@ struct GestureRecognizer: Sendable {
         let name = count == 3 ? "三指" : "四指"
         var recognitions: [Recognition] = []
         if session.phase == .pending,
-           frame.timestamp - holdStart >= configuration.deleteHoldActivationDelay,
+           frame.timestamp - holdStart >= configuration.forceActivationDelay,
            frame.timestamp - (lastRecognitionAt[frame.device] ?? -.infinity) >= configuration.rearmDelay {
             recognitions.append(Recognition(action: action, device: frame.device, timestamp: frame.timestamp,
-                                            detail: "\(name)长按（首次）"))
+                                            detail: "\(name)重按（首次）"))
             session.phase = .holding(action)
             session.holdNextRepeatAt = holdStart + configuration.deleteRepeatDelay
             lastRecognitionAt[frame.device] = frame.timestamp
@@ -188,7 +192,7 @@ struct GestureRecognizer: Sendable {
            session.holdNextRepeatAt > 0,
            frame.timestamp + 0.000_001 >= session.holdNextRepeatAt {
             recognitions.append(Recognition(action: held, device: frame.device, timestamp: frame.timestamp,
-                                            detail: "\(name)长按连续动作"))
+                                            detail: "\(name)重按长按连续动作"))
             session.holdNextRepeatAt = frame.timestamp + configuration.deleteRepeatRate
             lastRecognitionAt[frame.device] = frame.timestamp
         }
@@ -207,30 +211,16 @@ struct GestureRecognizer: Sendable {
     private mutating func finishSession(device: UInt, timestamp: Double) -> [Recognition] {
         guard let session = sessions.removeValue(forKey: device) else { return [] }
         let duration = timestamp - session.startedAt
-        let tapDurationLimit = session.maximumActiveCount == 5 ? configuration.maximumFiveTapDuration : configuration.maximumTapDuration
-        let isTap = [3, 4, 5].contains(session.maximumActiveCount) &&
+        let isTap = session.maximumActiveCount == 5 &&
             session.phase == .pending &&
             !session.tapCancelled &&
             duration >= 0 &&
-            duration <= tapDurationLimit &&
+            duration <= configuration.maximumFiveTapDuration &&
             timestamp - (lastRecognitionAt[device] ?? -.infinity) >= configuration.rearmDelay
         guard isTap else { return [] }
         lastRecognitionAt[device] = timestamp
-        let action: GestureAction
-        let name: String
-        switch session.maximumActiveCount {
-        case 3:
-            action = .deleteBackward
-            name = "三指"
-        case 4:
-            action = .returnKey
-            name = "四指"
-        default:
-            action = .space
-            name = "五指"
-        }
-        return [Recognition(action: action, device: device, timestamp: timestamp,
-                            detail: String(format: "%@轻点，时长 %.0f ms", name, duration * 1000))]
+        return [Recognition(action: .space, device: device, timestamp: timestamp,
+                            detail: String(format: "五指轻点，时长 %.0f ms", duration * 1000))]
     }
 
     private func recognizePinch(frame: TouchFrame, active: [TouchSample], session: inout DeviceSession) -> Recognition? {

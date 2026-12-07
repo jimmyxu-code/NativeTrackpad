@@ -33,7 +33,7 @@ check_accessibility() {
   fi
 }
 
-running_pids() { pgrep -x "TrackpadGestures" 2>/dev/null || true; }
+running_pids() { pgrep -f "^${SUPPORT}/TrackpadGestures.app/Contents/MacOS/TrackpadGestures run$" 2>/dev/null || true; }
 
 do_stop() {
   local quiet="${1:-}"
