@@ -237,7 +237,7 @@ private struct ControlPanelView: View {
                 .resizable()
                 .frame(width: 68, height: 68)
             VStack(alignment: .leading, spacing: 5) {
-                Text("NativeTrackpad")
+                Text("触控板手势")
                     .font(.system(size: 27, weight: .bold))
                 Text("把常用键盘操作交给触控板")
                     .font(.subheadline)
@@ -256,7 +256,7 @@ private struct ControlPanelView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(model.running ? "手势监听运行中" : "手势监听已停止")
                         .font(.headline)
-                    Text(model.running ? "PID \(model.pid.map(String.init) ?? "—") · \(model.loginItemInstalled ? "登录自启已开启" : "登录自启未开启")" : "可从下方启动并注册登录自启")
+                    Text(model.running ? "进程号 \(model.pid.map(String.init) ?? "—") · \(model.loginItemInstalled ? "登录自启已开启" : "登录自启未开启")" : "可从下方启动并注册登录自启")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -313,7 +313,7 @@ private struct ControlPanelView: View {
             permissionRow(title: "辅助功能", detail: "投递键盘动作", granted: model.accessibilityGranted,
                           action: model.requestAccessibility)
             Divider()
-            permissionRow(title: "输入监听", detail: "读取 Force Touch 重按力度", granted: model.inputMonitoringGranted,
+            permissionRow(title: "输入监听", detail: "读取触控板重按压力", granted: model.inputMonitoringGranted,
                           action: model.requestInputMonitoring)
             if !model.accessibilityGranted || !model.inputMonitoringGranted {
                 Text("授权后请重新启动手势监听。")
@@ -374,7 +374,7 @@ private final class ControlPanelAppDelegate: NSObject, NSApplicationDelegate {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 628, height: 760),
                               styleMask: [.titled, .closable, .miniaturizable],
                               backing: .buffered, defer: false)
-        window.title = "NativeTrackpad"
+        window.title = "触控板手势"
         window.contentViewController = NSHostingController(rootView: ControlPanelView())
         window.center()
         window.isReleasedWhenClosed = false
@@ -391,7 +391,7 @@ private final class ControlPanelAppDelegate: NSObject, NSApplicationDelegate {
         let mainMenu = NSMenu()
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "退出 NativeTrackpad", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "退出触控板手势", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         mainMenu.addItem(appItem)
         NSApp.mainMenu = mainMenu
